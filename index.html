@@ -1,0 +1,279 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>🏏 SAB Cricket Fiesta '26 — Attendance Scanner</title>
+<script src="https://unpkg.com/html5-qrcode@2.3.8/html5-qrcode.min.js"></script>
+<style>
+  :root {
+    --accent: #22c55e;
+    --bg: #0f0f0f;
+    --card: #1a1a1a;
+  }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0;
+    font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Arial, sans-serif;
+    background: var(--bg);
+    color: #f2f2f2;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    padding: 20px;
+    min-height: 100vh;
+  }
+  h1 {
+    font-size: 15px;
+    letter-spacing: 3px;
+    text-transform: uppercase;
+    color: var(--accent);
+    margin: 10px 0 4px;
+    text-align: center;
+  }
+  p.sub {
+    font-size: 11px;
+    letter-spacing: 2px;
+    text-transform: uppercase;
+    color: #777;
+    margin: 0 0 20px;
+  }
+  #reader {
+    width: 100%;
+    max-width: 420px;
+    border-radius: 16px;
+    overflow: hidden;
+    border: 2px solid #222;
+  }
+  #config {
+    width: 100%;
+    max-width: 420px;
+    margin-bottom: 14px;
+  }
+  #config input {
+    width: 100%;
+    padding: 10px 12px;
+    border-radius: 8px;
+    border: 1px solid #333;
+    background: #151515;
+    color: #eee;
+    font-size: 13px;
+  }
+  #config label {
+    font-size: 11px;
+    color: #888;
+    letter-spacing: 1px;
+    text-transform: uppercase;
+    display: block;
+    margin-bottom: 6px;
+  }
+  #result {
+    width: 100%;
+    max-width: 420px;
+    margin-top: 18px;
+    padding: 20px;
+    border-radius: 14px;
+    background: var(--card);
+    display: none;
+    text-align: center;
+  }
+  #result.success { border: 2px solid #22c55e; }
+  #result.duplicate { border: 2px solid #f59e0b; }
+  #result.invalid, #result.error { border: 2px solid #ef4444; }
+  #result h2 {
+    margin: 0 0 6px;
+    font-size: 20px;
+  }
+  #result p {
+    margin: 4px 0;
+    color: #bbb;
+    font-size: 13px;
+  }
+  #result .status-tag {
+    display: inline-block;
+    padding: 4px 12px;
+    border-radius: 20px;
+    font-size: 10px;
+    letter-spacing: 2px;
+    text-transform: uppercase;
+    font-weight: 700;
+    margin-bottom: 10px;
+  }
+  .success .status-tag { background: #22c55e33; color: #22c55e; }
+  .duplicate .status-tag { background: #f59e0b33; color: #f59e0b; }
+  .invalid .status-tag, .error .status-tag { background: #ef444433; color: #ef4444; }
+  #manualWrap {
+    width: 100%;
+    max-width: 420px;
+    margin-top: 16px;
+    display: flex;
+    gap: 8px;
+  }
+  #manualId {
+    flex: 1;
+    padding: 10px 12px;
+    border-radius: 8px;
+    border: 1px solid #333;
+    background: #151515;
+    color: #eee;
+    font-size: 13px;
+  }
+  #manualBtn, #rescanBtn {
+    padding: 10px 16px;
+    border-radius: 8px;
+    border: none;
+    background: var(--accent);
+    color: #111;
+    font-weight: 700;
+    font-size: 12px;
+    cursor: pointer;
+  }
+  #rescanBtn {
+    margin-top: 14px;
+    background: #333;
+    color: #eee;
+    width: 100%;
+    max-width: 420px;
+    padding: 12px;
+  }
+  #loading { font-size: 12px; color: #888; margin-top: 10px; display:none; }
+</style>
+</head>
+<body>
+
+<h1>🏏 SAB Cricket Fiesta '26</h1>
+<p class="sub">Attendance Scanner</p>
+
+<div id="config">
+  <label for="scriptUrl">Apps Script Web App URL (/exec)</label>
+  <input type="text" id="scriptUrl" placeholder="https://script.google.com/macros/s/XXXX/exec">
+</div>
+
+<div id="reader"></div>
+
+<div id="manualWrap">
+  <input type="text" id="manualId" placeholder="Or type Ticket ID manually (e.g. SAB-1234-5678)">
+  <button id="manualBtn">Check</button>
+</div>
+
+<div id="loading">Checking...</div>
+
+<div id="result">
+  <span class="status-tag" id="statusTag"></span>
+  <h2 id="resultName"></h2>
+  <p id="resultMessage"></p>
+  <p id="resultTime"></p>
+</div>
+
+<button id="rescanBtn" style="display:none;">📷 Scan Next</button>
+
+<script>
+  const scriptUrlInput = document.getElementById('scriptUrl');
+  const resultBox = document.getElementById('result');
+  const statusTag = document.getElementById('statusTag');
+  const resultName = document.getElementById('resultName');
+  const resultMessage = document.getElementById('resultMessage');
+  const resultTime = document.getElementById('resultTime');
+  const rescanBtn = document.getElementById('rescanBtn');
+  const loading = document.getElementById('loading');
+  const manualBtn = document.getElementById('manualBtn');
+  const manualId = document.getElementById('manualId');
+
+  // Remember the script URL in this browser
+  scriptUrlInput.value = localStorage.getItem('sab_script_url') || '';
+  scriptUrlInput.addEventListener('change', () => {
+    localStorage.setItem('sab_script_url', scriptUrlInput.value.trim());
+  });
+
+  let html5QrCode;
+  let scanning = false;
+
+  function startScanner() {
+    resultBox.style.display = 'none';
+    rescanBtn.style.display = 'none';
+    document.getElementById('reader').style.display = 'block';
+
+    if (!html5QrCode) {
+      html5QrCode = new Html5Qrcode("reader");
+    }
+    scanning = true;
+    html5QrCode.start(
+      { facingMode: "environment" },
+      { fps: 10, qrbox: { width: 250, height: 250 } },
+      onScanSuccess,
+      () => {}
+    ).catch(err => {
+      alert("Camera error: " + err);
+    });
+  }
+
+  function stopScanner() {
+    if (html5QrCode && scanning) {
+      html5QrCode.stop().catch(() => {});
+      scanning = false;
+    }
+  }
+
+  function onScanSuccess(decodedText) {
+    stopScanner();
+    document.getElementById('reader').style.display = 'none';
+    checkId(decodedText.trim());
+  }
+
+  manualBtn.addEventListener('click', () => {
+    const id = manualId.value.trim();
+    if (!id) return;
+    stopScanner();
+    document.getElementById('reader').style.display = 'none';
+    checkId(id);
+  });
+
+  rescanBtn.addEventListener('click', startScanner);
+
+  async function checkId(id) {
+    const baseUrl = scriptUrlInput.value.trim();
+    if (!baseUrl) {
+      alert("Please paste your Apps Script Web App URL first (the one ending in /exec).");
+      rescanBtn.style.display = 'block';
+      return;
+    }
+    localStorage.setItem('sab_script_url', baseUrl);
+
+    loading.style.display = 'block';
+    resultBox.style.display = 'none';
+
+    try {
+      const res = await fetch(baseUrl + '?id=' + encodeURIComponent(id));
+      const data = await res.json();
+      showResult(data);
+    } catch (err) {
+      showResult({ status: 'error', name: '', message: 'Network error: ' + err.message });
+    } finally {
+      loading.style.display = 'none';
+      rescanBtn.style.display = 'block';
+    }
+  }
+
+  function showResult(data) {
+    resultBox.className = '';
+    resultBox.classList.add(data.status || 'error');
+    resultBox.style.display = 'block';
+
+    const tags = {
+      success: '✅ Checked In',
+      duplicate: '⚠️ Already Scanned',
+      invalid: '❌ Invalid Ticket',
+      error: '❌ Error'
+    };
+    statusTag.textContent = tags[data.status] || '❌ Error';
+    resultName.textContent = data.name || '—';
+    resultMessage.textContent = data.message || '';
+    resultTime.textContent = data.checkedInAt ? ('Time: ' + data.checkedInAt) : '';
+  }
+
+  // Auto-start camera on load
+  window.addEventListener('load', startScanner);
+</script>
+
+</body>
+</html>
